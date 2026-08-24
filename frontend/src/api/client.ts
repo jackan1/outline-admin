@@ -1,7 +1,7 @@
 import axios from "axios";
 import { useAuth } from "@/store/auth";
 
-export const api = axios.create({ baseURL: "/api/v1" });
+export const api = axios.create({ baseURL: "/api/v1", timeout: 25000 });
 
 api.interceptors.request.use((config) => {
   const token = useAuth.getState().token;

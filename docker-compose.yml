@@ -6,6 +6,8 @@ services:
     environment:
       DATABASE_URL: sqlite+aiosqlite:////data/outline.db
       FRONTEND_DIST: /app/frontend/dist
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8090:8090"
     volumes:

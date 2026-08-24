@@ -10,7 +10,7 @@ Requires Docker. After this repo is public on GitHub:
 curl -fsSL https://raw.githubusercontent.com/jackan1/outline-admin/main/install.sh | bash
 ```
 
-The script clones the repo, generates local credentials, builds the image, and starts the app on port **8090**. The login password is printed once (also stored in `.env` on the server; do not commit that file).
+The script installs **Outline Server** (if it is not already present), clones this repo, writes `OUTLINE_API_URL` from `/opt/outline/access.txt` into `.env`, and starts the admin UI on port **8090**. The login password is printed once (also stored in `.env` on the server; do not commit that file).
 
 Override defaults if needed:
 
@@ -20,7 +20,13 @@ INSTALL_DIR=/opt/outline-admin \
 bash install.sh
 ```
 
-Then open `http://<server-ip>:8090`. Use **Configure server** and paste `apiUrl` from the Outline Server `access.txt`.
+Admin UI only (you already have an Outline Server elsewhere):
+
+```bash
+SKIP_OUTLINE_SERVER=1 bash install.sh
+```
+
+Then open `http://<server-ip>:8090`. Open the ports printed at the end on the cloud security group (admin UI, Outline API, and the VPN access-key port).
 
 ## Manual (Docker)
 

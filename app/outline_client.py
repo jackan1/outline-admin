@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import os
 import re
 from typing import Any
 from urllib.parse import urlparse, urlunparse
@@ -96,14 +97,51 @@ def resolve_new_api_url(body_host: str, old_url: str) -> tuple[str, str]:
     return replace_api_url_host(old_url, new_host), new_host
 
 
-def _client() -> httpx.AsyncClient:
-    return httpx.AsyncClient(verify=False, timeout=20.0)
+def _in_docker() -> bool:
+    return os.path.exists("/.dockerenv")
+
+
+def _with_host(api: str, host: str) -> str:
+    parsed = urlparse(api)
+    port = parsed.port
+    netloc = f"{host}:{port}" if port else host
+    return urlunparse(
+        (parsed.scheme, netloc, parsed.path, parsed.params, parsed.query, parsed.fragment)
+    ).rstrip("/")
+
+
+def _candidate_bases(api: str) -> list[str]:
+    """Prefer the Docker host gateway; public-IP hairpin often times out on AWS."""
+    api = api.rstrip("/")
+    host = urlparse(api).hostname or ""
+    local = "host.docker.internal" if _in_docker() else "127.0.0.1"
+    if host in ("127.0.0.1", "localhost", "host.docker.internal"):
+        return [api]
+    local_api = _with_host(api, local)
+    if _in_docker():
+        return [local_api, api]
+    return [api, local_api]
+
+
+async def _request(method: str, api: str, path: str, **kwargs: Any) -> httpx.Response:
+    timeout = httpx.Timeout(15.0, connect=3.0)
+    last_err = "unknown"
+    async with httpx.AsyncClient(verify=False, timeout=timeout) as client:
+        for base in _candidate_bases(api):
+            url = f"{base.rstrip('/')}{path}"
+            try:
+                return await client.request(method, url, **kwargs)
+            except httpx.RequestError as e:
+                last_err = f"{type(e).__name__}: {e}"
+                logger.info("outline %s %s: %s", method, url, last_err)
+    raise OutlineError(
+        f"无法连接 Outline API（{last_err}）。"
+        "请确认 shadowbox 已启动；若在同一台机器，API 端口需对本机开放。"
+    )
 
 
 async def list_remote_keys(api: str) -> list[dict[str, Any]]:
-    api = api.rstrip("/")
-    async with _client() as client:
-        resp = await client.get(f"{api}/access-keys")
+    resp = await _request("GET", api, "/access-keys")
     if resp.status_code >= 400:
         raise OutlineError(f"列出密钥失败 HTTP {resp.status_code}: {resp.text[:300]}")
     data = resp.json()
@@ -113,64 +151,58 @@ async def list_remote_keys(api: str) -> list[dict[str, Any]]:
 async def create_remote_key(
     api: str, name: str = "", port: int | None = None,
 ) -> dict[str, Any]:
-    api = api.rstrip("/")
     body: dict[str, Any] = {}
     if name:
         body["name"] = name
     if port is not None and port > 0:
         body["port"] = port
 
-    async with _client() as client:
-        resp = await client.post(f"{api}/access-keys", json=body if body else None)
-        if resp.status_code >= 400 and port is not None and port > 0:
-            r_port = await client.put(
-                f"{api}/server/port-for-new-access-keys",
-                json={"port": port},
+    resp = await _request("POST", api, "/access-keys", json=body if body else None)
+    if resp.status_code >= 400 and port is not None and port > 0:
+        r_port = await _request(
+            "PUT", api, "/server/port-for-new-access-keys", json={"port": port},
+        )
+        if r_port.status_code >= 400:
+            raise OutlineError(
+                f"设置新密钥端口 {port} 失败 HTTP {r_port.status_code}: "
+                f"{r_port.text[:300]}"
             )
-            if r_port.status_code >= 400:
-                raise OutlineError(
-                    f"设置新密钥端口 {port} 失败 HTTP {r_port.status_code}: "
-                    f"{r_port.text[:300]}"
-                )
-            create_body = {"name": name} if name else None
-            resp = await client.post(f"{api}/access-keys", json=create_body)
+        create_body = {"name": name} if name else None
+        resp = await _request("POST", api, "/access-keys", json=create_body)
 
-        if resp.status_code >= 400:
-            raise OutlineError(f"创建密钥失败 HTTP {resp.status_code}: {resp.text[:300]}")
+    if resp.status_code >= 400:
+        raise OutlineError(f"创建密钥失败 HTTP {resp.status_code}: {resp.text[:300]}")
 
-        key = resp.json()
-        kid = str(key.get("id", ""))
-        if name and str(key.get("name") or "") != name:
-            r2 = await client.put(f"{api}/access-keys/{kid}/name", json={"name": name})
-            if r2.status_code >= 400:
-                logger.warning("rename outline key %s failed: %s", kid, r2.text[:200])
-            else:
-                key["name"] = name
+    key = resp.json()
+    kid = str(key.get("id", ""))
+    if name and str(key.get("name") or "") != name:
+        r2 = await _request("PUT", api, f"/access-keys/{kid}/name", json={"name": name})
+        if r2.status_code >= 400:
+            logger.warning("rename outline key %s failed: %s", kid, r2.text[:200])
+        else:
+            key["name"] = name
 
-        if port is not None and port > 0:
-            actual = int(key.get("port") or 0)
-            if actual != port:
-                raise OutlineError(
-                    f"请求端口 {port}，但 Outline 实际分配了 {actual}。"
-                )
-            key["port"] = port
-            key["accessUrl"] = rebuild_access_url(key)
+    if port is not None and port > 0:
+        actual = int(key.get("port") or 0)
+        if actual != port:
+            raise OutlineError(
+                f"请求端口 {port}，但 Outline 实际分配了 {actual}。"
+            )
+        key["port"] = port
+        key["accessUrl"] = rebuild_access_url(key)
 
     return key
 
 
 async def delete_remote_key(api: str, outline_key_id: str) -> None:
-    api = api.rstrip("/")
-    async with _client() as client:
-        resp = await client.delete(f"{api}/access-keys/{outline_key_id}")
+    resp = await _request("DELETE", api, f"/access-keys/{outline_key_id}")
     if resp.status_code not in (200, 204, 404) and resp.status_code >= 400:
         raise OutlineError(f"删除密钥失败 HTTP {resp.status_code}: {resp.text[:300]}")
 
 
 async def ping_url(api_url: str) -> dict[str, Any]:
     api = api_url.rstrip("/")
-    async with _client() as client:
-        resp = await client.get(f"{api}/access-keys")
+    resp = await _request("GET", api, "/access-keys")
     if resp.status_code >= 400:
         raise OutlineError(f"连接失败 HTTP {resp.status_code}: {resp.text[:300]}")
     keys = resp.json().get("accessKeys") or []
@@ -178,12 +210,9 @@ async def ping_url(api_url: str) -> dict[str, Any]:
 
 
 async def set_remote_hostname(hostname: str, api_url: str) -> None:
-    api = api_url.rstrip("/")
-    async with _client() as client:
-        resp = await client.put(
-            f"{api}/server/hostname-for-access-keys",
-            json={"hostname": hostname},
-        )
+    resp = await _request(
+        "PUT", api_url, "/server/hostname-for-access-keys", json={"hostname": hostname},
+    )
     if resp.status_code >= 400:
         raise OutlineError(
             f"设置 Outline 服务端 hostname 失败 HTTP {resp.status_code}: "

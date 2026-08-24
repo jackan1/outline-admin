@@ -178,7 +178,9 @@ export function KeysPage() {
       }
       refresh();
     } catch (e: any) {
-      message.error(e.response?.data?.detail ?? "修改 IP 失败");
+      message.error(
+        e.response?.data?.detail ?? (e.code === "ECONNABORTED" ? "保存超时，请检查 Outline API 是否可连通" : "修改 IP 失败"),
+      );
     } finally {
       setHostSaving(false);
     }

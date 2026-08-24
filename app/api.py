@@ -275,6 +275,8 @@ async def update_host(
         ping_message = f"已连通，远端 {info.get('remote_key_count', 0)} 把密钥"
     except OutlineError as e:
         ping_message = str(e)
+    except Exception as e:  # noqa: BLE001
+        ping_message = f"{type(e).__name__}: {e}"
 
     remote_ok = False
     remote_msg = ""
@@ -284,6 +286,8 @@ async def update_host(
         remote_msg = "已更新 Outline 服务端 hostname"
     except OutlineError as e:
         remote_msg = str(e)
+    except Exception as e:  # noqa: BLE001
+        remote_msg = f"{type(e).__name__}: {e}"
 
     await _set_api_url(session, new_url)
 
