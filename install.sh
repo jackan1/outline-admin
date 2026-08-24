@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # One-click install: clone, generate credentials, start with Docker.
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/jackan1/outline-admin-/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/jackan1/outline-admin/main/install.sh | bash
 #   REPO_URL=... INSTALL_DIR=... bash install.sh
 set -euo pipefail
 
-REPO_URL="${REPO_URL:-https://github.com/jackan1/outline-admin-.git}"
+REPO_URL="${REPO_URL:-https://github.com/jackan1/outline-admin.git}"
 BRANCH="${BRANCH:-main}"
 if [ "$(id -u)" -eq 0 ]; then
   INSTALL_DIR="${INSTALL_DIR:-/opt/outline-admin}"

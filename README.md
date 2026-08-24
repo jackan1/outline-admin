@@ -7,7 +7,7 @@ Web UI for Outline Server access keys. Create, copy, sync, and update the public
 Requires Docker. After this repo is public on GitHub:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/jackan1/outline-admin-/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/jackan1/outline-admin/main/install.sh | bash
 ```
 
 The script clones the repo, generates local credentials, builds the image, and starts the app on port **8090**. The login password is printed once (also stored in `.env` on the server; do not commit that file).
@@ -15,7 +15,7 @@ The script clones the repo, generates local credentials, builds the image, and s
 Override defaults if needed:
 
 ```bash
-REPO_URL=https://github.com/jackan1/outline-admin-.git \
+REPO_URL=https://github.com/jackan1/outline-admin.git \
 INSTALL_DIR=/opt/outline-admin \
 bash install.sh
 ```
@@ -25,8 +25,8 @@ Then open `http://<server-ip>:8090`. Use **Configure server** and paste `apiUrl`
 ## Manual (Docker)
 
 ```bash
-git clone https://github.com/jackan1/outline-admin-.git
-cd outline-admin-
+git clone https://github.com/jackan1/outline-admin.git
+cd outline-admin
 cp .env.example .env
 # set ADMIN_PASSWORD, JWT_SECRET, APP_MASTER_KEY (32-byte base64)
 docker compose up -d --build
