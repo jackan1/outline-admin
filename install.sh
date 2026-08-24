@@ -16,21 +16,73 @@ fi
 log() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-need() {
-  command -v "$1" >/dev/null 2>&1 || die "missing $1"
+sudo_if_needed() {
+  if [ "$(id -u)" -eq 0 ]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    sudo "$@"
+  else
+    die "need root (or sudo) to install packages"
+  fi
 }
 
-need git
-need openssl
-if ! command -v docker >/dev/null 2>&1; then
-  die "Docker is required. Install: curl -fsSL https://get.docker.com | sh"
+pkg_install() {
+  if command -v dnf >/dev/null 2>&1; then
+    sudo_if_needed dnf install -y "$@"
+  elif command -v yum >/dev/null 2>&1; then
+    sudo_if_needed yum install -y "$@"
+  elif command -v apt-get >/dev/null 2>&1; then
+    sudo_if_needed apt-get update -y
+    sudo_if_needed apt-get install -y "$@"
+  else
+    die "no dnf/yum/apt; install $* manually"
+  fi
+}
+
+if ! command -v git >/dev/null 2>&1; then
+  log "installing git"
+  pkg_install git
 fi
-if docker compose version >/dev/null 2>&1; then
-  COMPOSE=(docker compose)
+if ! command -v openssl >/dev/null 2>&1; then
+  log "installing openssl"
+  pkg_install openssl
+fi
+if ! command -v docker >/dev/null 2>&1; then
+  log "installing docker"
+  if command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+    pkg_install docker || pkg_install docker.io || true
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    curl -fsSL https://get.docker.com | sudo_if_needed sh
+  fi
+  command -v docker >/dev/null 2>&1 || die "failed to install docker"
+  if command -v systemctl >/dev/null 2>&1; then
+    sudo_if_needed systemctl enable --now docker || true
+  fi
+fi
+
+docker_bin() {
+  if docker info >/dev/null 2>&1; then
+    docker "$@"
+  else
+    sudo_if_needed docker "$@"
+  fi
+}
+
+if docker_bin compose version >/dev/null 2>&1; then
+  compose() { docker_bin compose "$@"; }
 elif command -v docker-compose >/dev/null 2>&1; then
-  COMPOSE=(docker-compose)
+  compose() { sudo_if_needed docker-compose "$@"; }
 else
-  die "docker compose plugin is required"
+  log "installing docker compose plugin"
+  pkg_install docker-compose-plugin || pkg_install docker-compose || true
+  if docker_bin compose version >/dev/null 2>&1; then
+    compose() { docker_bin compose "$@"; }
+  elif command -v docker-compose >/dev/null 2>&1; then
+    compose() { sudo_if_needed docker-compose "$@"; }
+  else
+    die "docker compose plugin is required"
+  fi
 fi
 
 mkdir -p "$(dirname "$INSTALL_DIR")"
@@ -68,7 +120,7 @@ else
 fi
 
 log "starting..."
-"${COMPOSE[@]}" up -d --build
+compose up -d --build
 
 ip="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 [ -n "$ip" ] || ip="127.0.0.1"
